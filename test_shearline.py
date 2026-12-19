@@ -7,13 +7,13 @@ from array import array
 from dualsense import Pad, decode, report, feedback, NEUTRAL, OFF
 from mechanism import Lock
 from feel import GRIPS, waveform
-from shearline import App, pg
+from shearline import App, pg, stick_tension
 from view import instruction, typeset
 
 
 def stroke(g, left, right, seconds, rate=120):
     n=max(1,round(rate*seconds))
-    l,r=g.l,g.r
+    l,r=g.tension,g.r
     for i in range(1,n+1):
         g.advance(seconds/n,l+(left-l)*i/n,r+(right-r)*i/n)
 
@@ -41,11 +41,13 @@ class GameTests(unittest.TestCase):
         g.advance(.08,.44,.51)
         self.assertTrue(g.catch)
         self.assertEqual(g.curves()[1],bound)
-        self.assertEqual(g.curves()[0],left)
+        self.assertTrue(g.in_slot)
+        self.assertGreater(min(g.curves()[0]),max(left))
         g.advance(.15,.44,.53)
         self.assertEqual(g.curves()[1],bound)
         g.advance(.08,.45,0)
         self.assertEqual(g.stack,[0])
+        self.assertEqual(g.curves()[0],left)
         self.assertGreater(g.pin.driver,g.pin.lift)
 
     def test_mistakes(self):
@@ -238,6 +240,112 @@ class GameTests(unittest.TestCase):
                     self.assertEqual(len(feedback(curve)),11)
 
 
+class DepthTests(unittest.TestCase):
+    def test_radial_stick(self):
+        for pad in (Pad(),Pad(x=.07,y=.04),Pad(l=1)):
+            self.assertEqual(stick_tension(pad),0)
+        for x,y in [(.5,0),(-.5,0),(0,.5),(0,-.5),(.3,.4)]:
+            self.assertAlmostEqual(stick_tension(Pad(x=x,y=y)),.39/.89)
+        self.assertEqual(stick_tension(Pad(x=1,y=-1)),1.)
+
+    def test_l2_light_during_depth_sweep(self):
+        for tier in (1,2,3):
+            g=Lock(tier)
+            g.advance(.1,0,0,0)
+            self.assertFalse(g.under_pin)
+            for i in range(256):
+                g.advance(.008,0,0,i/255)
+                self.assertEqual(g.curves()[0],(1,)*10)
+                self.assertFalse(g.in_slot)
+                self.assertEqual(g.tension,0.)
+            self.assertEqual([i for event,i in g.drain() if event=='move'],list(range(g.n)))
+            self.assertEqual(g.index,g.n-1)
+            for i in reversed(range(256)):
+                g.advance(.008,0,0,i/255)
+            self.assertEqual([i for event,i in g.drain() if event=='move'],list(range(g.n-2,-1,-1)))
+            self.assertFalse(g.under_pin)
+
+    def test_constant_resistance_in_every_slot(self):
+        for tier in (1,2,3):
+            for i in range(3+tier):
+                g=Lock(tier)
+                g.advance(.02,0,0,0)
+                d=g.pin_depth(i)
+                g.advance(.2,.46,0,d)
+                g.advance(.1,.46,0,d)
+                self.assertTrue(g.aligned)
+                self.assertFalse(g.in_slot)
+                self.assertEqual(g.curves()[0],(1,)*10)
+                for lift in (.16,.26,.36,.25,.145,.13):
+                    g.advance(.05,.46,lift,d)
+                    self.assertTrue(g.in_slot)
+                    self.assertEqual(g.curves()[0],(6,)*10)
+                    self.assertEqual(g.curves(0)[0],(0,)*10)
+                    self.assertEqual(g.curves(1)[0],(4,)*10)
+                    self.assertEqual(g.curves(3)[0],(8,)*10)
+                g.advance(.05,.46,0,d)
+                self.assertFalse(g.in_slot)
+                self.assertEqual(g.curves()[0],(1,)*10)
+
+    def test_lifting_between_slots_never_stiffens_l2(self):
+        g=Lock()
+        gap=(g.pin_depth(0)+g.pin_depth(1))*.5
+        g.advance(.15,0,0,gap)
+        self.assertFalse(g.under_pin)
+        g.advance(.2,.46,.6,gap)
+        self.assertFalse(g.in_slot)
+        self.assertEqual(g.curves()[0],(1,)*10)
+        g.advance(.25,.46,.6,g.pin_depth(0))
+        self.assertFalse(g.in_slot)
+        self.assertFalse(g.catch)
+        self.assertFalse(g.stack)
+
+    def test_l2_cannot_move_between_pins_until_clear(self):
+        g=Lock()
+        g.advance(.05,0,0,g.pin_depth(0))
+        g.advance(.15,.46,.3,g.pin_depth(0))
+        g.advance(.3,.46,.33,g.pin_depth(2))
+        self.assertEqual(g.index,0)
+        self.assertTrue(g.in_slot)
+        self.assertEqual(g.curves()[0],(6,)*10)
+        g.advance(.16,.46,0,g.pin_depth(2))
+        g.advance(.15,.46,0,g.pin_depth(2))
+        self.assertEqual(g.index,2)
+        self.assertFalse(g.in_slot)
+        self.assertTrue(g.aligned)
+        self.assertEqual(g.curves()[0],(1,)*10)
+
+    def test_jam_does_not_trap_lowered_rake(self):
+        g=Lock()
+        d=g.pin_depth(0)
+        g.advance(.1,0,0,d)
+        g.advance(.2,.46,0,d)
+        g.advance(.4,.46,.88,d)
+        self.assertTrue(g.jammed)
+        self.assertTrue(g.in_slot)
+        g.advance(.2,.46,0,d)
+        g.advance(.25,.46,0,g.pin_depth(1))
+        self.assertEqual(g.index,1)
+        self.assertEqual(g.jam_index,0)
+        self.assertFalse(g.in_slot)
+        self.assertEqual(g.curves()[0],(1,)*10)
+        g.advance(.2,.16,0,g.pin_depth(1))
+        self.assertFalse(g.jammed)
+
+    def test_easing_l2_does_not_drop_pins(self):
+        g=Lock()
+        d=g.pin_depth(0)
+        g.advance(.1,0,0,d)
+        g.advance(.1,.46,0,d)
+        g.advance(.18,.46,.53,d)
+        g.advance(.2,.46,0,d)
+        g.advance(.45,.46,0,0)
+        self.assertEqual(g.stack,[0])
+        g.advance(.02,0,0,0)
+        g.advance(.35,0,0,0)
+        self.assertFalse(g.stack)
+
+
 class TransportTests(unittest.TestCase):
     def test_input_packet(self):
         d=bytearray(64)
@@ -279,12 +387,16 @@ class UITests(unittest.TestCase):
         try:
             a.focus=True
             a.tick(.01,Pad())
-            a.tick(.01,Pad(x=1))
-            a.tick(.01,Pad(x=1))
-            self.assertEqual(a.game.index,1)
-            a.tick(.01,Pad())
-            a.tick(.01,Pad(x=-1))
+            a.tick(.1,Pad(x=1))
+            self.assertEqual(a.game.tension,1.)
+            self.assertFalse(a.game.under_pin)
             self.assertEqual(a.game.index,0)
+            a.tick(.2,Pad(y=-.52,l=.4))
+            self.assertTrue(a.game.sweet)
+            self.assertEqual(a.game.index,1)
+            a.tick(.2,Pad(x=-.52,l=.4))
+            self.assertEqual(a.game.index,1)
+            self.assertTrue(a.game.sweet)
             for button in ("options","down","right","cross"):
                 a.tick(.01,Pad(buttons=frozenset({button})))
                 a.tick(.01,Pad())

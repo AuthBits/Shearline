@@ -2,6 +2,7 @@
 import os
 import sys
 import time
+from math import hypot
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 os.environ["SDL_JOYSTICK_HIDAPI_PS5"] = "0"
 TEST = "--self-test" in sys.argv or "--check-usb" in sys.argv
@@ -21,6 +22,12 @@ KEYS = {pg.K_ESCAPE:"options", pg.K_RETURN:"cross", pg.K_r:"square",
         pg.K_v:"triangle", pg.K_UP:"up", pg.K_DOWN:"down", pg.K_F11:"fullscreen"}
 
 
+def stick_tension(pad):
+    # A radial dead zone keeps the resting stick from tensioning the plug.
+    radius = min(1., hypot(pad.x,pad.y))
+    return max(0., (radius-.11)/.89)
+
+
 class App:
     def __init__(self, live=True):
         pg.display.init()
@@ -31,7 +38,7 @@ class App:
         scale = min(1., (sw-50)/W, (sh-100)/H)
         self.window_size = (int(W*scale), int(H*scale))
         self.screen = pg.display.set_mode(self.window_size,pg.RESIZABLE)
-        pg.display.set_caption("Shearline   /   DualSense")
+        pg.display.set_caption("Shearline   /   DualSense   /   v1.1.0")
         icon = pg.Surface((56,56))
         icon.fill(DARK)
         emblem(icon,28,28,GOLD)
@@ -50,6 +57,8 @@ class App:
         self.prev = frozenset()
         self.stick = None
         self.kl = self.kr = 0.
+        self.keyboard_depth = None
+        self.last_l2 = 0.
         self.frame_area = self.screen.get_rect()
         self.scaled = None
 
@@ -72,12 +81,14 @@ class App:
         self.new_level = self.game.tier
         self.cursor = 0
         if flag:
+            self.stick = "await-center"
             if self.device:
                 self.device.output()
             self.audio.stop()
 
     def new(self, number):
         self.audio.stop()
+        self.keyboard_depth = None
         self.game = Lock(number)
         self.pause(False)
 
@@ -120,13 +131,17 @@ class App:
                 self.menu(-1 if key=="left" else 1,key=="cross")
         elif key=="square":
             self.audio.stop()
+            self.keyboard_depth = None
             self.game.reset()
         elif key=="cross" and self.game.won:
             self.new(self.game.number+1)
         elif key=="triangle":
             self.mode = (self.mode+1)%3
         elif key in ("left","right"):
-            self.game.move(1 if key=="right" else -1)
+            # Keyboard navigation follows the direction of the on-screen shaft.
+            if self.usb:
+                self.keyboard_depth = self.last_l2
+            self.game.move(1 if key=="left" else -1)
 
     def click(self,pos):
         r = self.frame_area
@@ -160,12 +175,15 @@ class App:
         if self.usb and pad is None:
             self.pause(True)
         self.usb = pad is not None
+        if not self.usb:
+            self.keyboard_depth = None
         self.audio.connect(self.usb)
         pad = pad or Pad()
+        self.last_l2 = pad.l
         pressed = pad.buttons - self.prev
         self.prev = pad.buttons
         direction = self.stick
-        if max(abs(pad.x), abs(pad.y)) < .34:
+        if not self.paused or max(abs(pad.x), abs(pad.y)) < .34:
             self.stick = None
         elif self.stick is None:
             if abs(pad.x) > .57 and abs(pad.x) > abs(pad.y):
@@ -174,6 +192,8 @@ class App:
                 self.stick = "up" if pad.y<0 else "down"
         if direction is None and self.stick:
             pressed = pressed | {self.stick}
+        if not self.paused:
+            pressed = pressed - {"left","right","up","down"}
         if self.focus:
             for button in ("options","pad","circle","triangle","square","left","right","up","down","cross"):
                 if button in pressed:
@@ -190,9 +210,12 @@ class App:
         keys = pg.key.get_pressed()
         self.kl = min(.465,self.kl+dt*1.85) if keys[pg.K_SPACE] else max(0,self.kl-dt*2.6)
         self.kr = min(1.,self.kr+dt*.49) if keys[pg.K_UP] or keys[pg.K_w] else max(0,self.kr-dt*3.35)
-        self.game.advance(dt,max(pad.l,self.kl),max(pad.r,self.kr))
+        if self.keyboard_depth is not None and abs(pad.l-self.keyboard_depth) > .03:
+            self.keyboard_depth = None
+        depth = pad.l if self.usb and self.keyboard_depth is None else None
+        self.game.advance(dt,max(stick_tension(pad),self.kl),max(pad.r,self.kr),depth)
         for event,index in self.game.drain():
-            self.audio.play(event,index/(self.game.n-1),self.force)
+            self.audio.play(event,1-index/(self.game.n-1),self.force)
         if self.device and self.usb:
             left,right=self.game.curves(self.force)
             self.device.output(report(feedback(left),feedback(right),self.audio.motors()))
@@ -248,12 +271,14 @@ class App:
             self.tick(.01,Pad())
             self.paint()
             for index in self.game.order:
-                while index!=self.game.index:
-                    self.action("right" if index>self.game.index else "left")
-                self.tick(.22,Pad(l=.45))
-                self.tick(.35,Pad(l=.45,r=self.game.pin.height+.01))
+                depth = self.game.pin_depth(index)
+                self.tick(.22,Pad(x=.52,l=depth))
+                self.tick(.08,Pad(x=.52,l=depth))
+                if self.game.index != index or not self.game.aligned:
+                    raise RuntimeError("Analog depth validation failed")
+                self.tick(.35,Pad(x=.52,l=depth,r=self.game.pin.height+.01))
                 self.paint()
-                self.tick(.19,Pad(l=.45))
+                self.tick(.19,Pad(x=.52,l=depth))
             if not self.game.won:
                 raise RuntimeError("Lock validation failed")
             self.tick(.4,Pad())

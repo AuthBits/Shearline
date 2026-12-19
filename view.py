@@ -55,48 +55,59 @@ def emblem(s, x, y, c):
 
 
 def center_x(i, n):
-    return 573 + round(i*506/(n-1))
+    # Number from the keyway entrance on the right toward the back.
+    return 1079 - round(i*(190 if i < 0 else 506/(n-1)))
 
 
 def instruction(g, mode, usb):
-    left, right = ("L2","R2") if usb else ("Space","Up")
+    left, right = ("the stick","R2") if usb else ("Space","Up")
     if g.won:
         return "Lock open", ("Press X" if usb else "Press Enter") + " for the next cylinder.", TEAL
     if not g.ready:
-        return "Release both triggers" if usb else "Release the keys", "Start with no tension or lift.", GOLD
+        return ("Center the stick" if usb else "Release the keys"), f"Release {right} to start.", GOLD
     if g.jammed:
         return "Pin jammed", f"Release {right}, then ease off {left} to free it.", RED
     if g.catch:
         return f"Release {right}", f"Keep {left} steady. Pressing deeper can jam the pin.", TEAL
     if g.msg_left and g.message == "lower":
-        return "Lower the pick", f"Release {right} before moving to another pin.", GOLD
-    if g.msg_left and g.message == "dropped" and g.l < g.low:
-        return "Tension lost", f"Hold {left} to keep the pins in place.", RED
+        return "Lower the rake", f"Release {right} before moving to another pin.", GOLD
+    if g.msg_left and g.message == "dropped" and g.tension < g.low:
+        return "Tension lost", f"Hold {left} steady to keep the pins in place.", RED
+    if g.tension > g.high:
+        return "Too tight", ("Bring the stick a little closer to center." if usb else "Ease off Space."), RED
+    if g.tension < g.low:
+        if g.r > .12:
+            return "Start with tension", f"Lower the rake, then hold {left} halfway.", GOLD
+        if usb:
+            return "Tilt the left stick", "Hold it halfway in any direction to keep tension.", CREAM
+        return "Hold Space", "Keep tension in the lit band to set all the pins.", CREAM
+    if g.r > .12 and (not g.under_pin or g.needs_release):
+        return "Lower the rake", f"Release {right} before trying again.", GOLD
     if mode == 2:
-        return "By feel", "Find the stiff pin. Release at the click.", CREAM
-    if g.l > g.high:
-        return "Too tight", f"Ease off {left} until the marker is in the band.", RED
-    if g.l < g.low:
+        return "By feel", ("L2 finds each pin. Release R2 at the click." if usb else
+                           "Find the stiff pin. Release at the click."), CREAM
+    if not g.under_pin or g.pin.held or (mode == 0 and g.index != g.target):
         if g.r > .12:
-            return "Start with tension", f"Lower the pick, then hold {left}.", GOLD
-        return ("Hold L2 halfway" if usb else "Hold Space"), "Keep tension in the lit band to set all the pins.", CREAM
-    if g.needs_release and g.r > .12:
-        return "Lower the pick", f"Release {right} before trying again.", GOLD
-    if g.pin.held or (mode == 0 and g.index != g.target):
-        if g.r > .12:
-            return ("Already set" if g.pin.held else "Springy pin"), f"Release {right} to move the pick.", GOLD
+            return ("Already set" if g.pin.held else "Springy pin"), f"Release {right} to move the rake.", GOLD
         if mode == 0 and g.target != -1:
-            which = "right" if g.target > g.index else "left"
-            how = "Flick the left stick" if usb else "Tap the arrow key"
-            return f"Move to pin {g.target+1}", f"{how} {which}. Keep holding {left}.", TEAL if g.pin.held else CREAM
-        return "Already set", "Move the pick to another pin.", TEAL
+            if usb:
+                deeper = g.depth is not None and g.depth < g.pin_depth(g.target)
+                action = "Squeeze L2" if deeper else "Ease off L2"
+                return f"{action} to pin {g.target+1}", "Hold the stick steady. Feel for a tick on the left.", CREAM
+            direction = "left" if g.target > g.index else "right"
+            return f"Move to pin {g.target+1}", f"Tap the {direction} arrow. Keep holding Space.", CREAM
+        if not g.under_pin:
+            return "Slide the rake", "Adjust L2 until the rake is under a pin.", GOLD
+        return "Already set", "Move the rake to another pin.", TEAL
     if mode == 1:
         return "Find the stiff pin", f"Probe with {right}. Release at the click.", CREAM
     if g.r > .15:
         if usb:
             return "Feel for the click", "Release R2 at the small rumble in your right hand.", GOLD
         return "Lift the pin", "Release Up inside the lit band.", GOLD
-    return ("Slowly squeeze R2" if usb else "Hold the Up arrow"), f"Ease off {right} after the click. Keep holding {left}.", CREAM
+    if usb:
+        return "Slowly squeeze R2", "Keep L2 and the stick steady. Release R2 at the click.", CREAM
+    return "Hold the Up arrow", "Release Up at the click. Keep holding Space.", CREAM
 
 
 @lru_cache(200)
@@ -214,8 +225,8 @@ class View:
         s.blit(art["case"+str(num)],(307,212))
         for i,p in enumerate(g.pins):
             xx=center_x(i,num)
-            chosen=g.index==i and not g.won
-            hue=TEAL if p.held else (RED if g.jammed and chosen else GOLD if chosen else DIM)
+            chosen=g.under_pin and g.index==i and not g.won
+            hue=TEAL if p.held else (RED if g.jam_index==i else GOLD if chosen else DIM)
             if chosen and mode!=2:
                 D.rect(s,hue,(xx-21,152,42,36),border_radius=9)
                 D.polygon(s,hue,[(xx-6,193),(xx+6,193),(xx,199)])
@@ -233,8 +244,8 @@ class View:
             s.blit(spring(max(5,top-255)),(xx-32,248))
             s.blit(art["driver"],(xx-26,top))
             s.blit(art["pin"+str(round(p.height*10))],(xx-26,low))
-            if p.held or chosen:
-                hi="green" if p.held else "red" if g.jammed else "warm"
+            if p.held or chosen or i==g.jam_index:
+                hi="green" if p.held else "red" if i==g.jam_index else "warm"
                 s.blit(self.glows[hi],(xx-49,233),special_flags=pg.BLEND_RGB_ADD)
                 for side in (-1,1):
                     a=xx+side*35
@@ -254,18 +265,22 @@ class View:
                     D.polygon(s,hue,[(xx+31*side,398),(xx+31*side,410),(xx+23*side,404)])
 
         # Slim hook. Its tip stays just under the physical bottom of the key pin.
-        x=center_x(g.pick,num)+round(130*open_amount)
-        tip=round(512-12*clamp(g.r/.115)-110*g.pin.lift) if not g.won else 511
+        x=round(center_x(g.pick,num)*(1-open_amount) + 1200*open_amount)
+        raised = min(g.pin.lift, max(0.,g.r-.115)) if g.in_slot else 0.
+        tip=round(512-12*clamp(g.r/.115)-110*raised) if not g.won and g.under_pin else 511
         path=[(x-3,tip+2),(x+4,tip+2)]
         for j in range(1,33):
             u=j/32
             path.append((x+4+u*73,tip+2+(521-tip)*(3*u*u-2*u*u*u)))
-        hx=1260+round(40*g.pick/(g.n-1))+round(60*open_amount)
+        hx=1250+round(133*(x-573)/627)
         path.append((hx+27,523))
         for dy,c,width in [(4,(4,8,11),9),(1,(64,78,85),8),(0,(162,176,181),6),(-2,(237,248,248),2)]:
             points=[(round(px),round(py+dy)) for px,py in path]
             D.lines(s,c,False,points,width)
             D.aalines(s,c,False,points)
+        # Shaft markings move with the rake and make small depth changes visible.
+        for mark in range(x+100,hx+9,32):
+            D.line(s,(77,92,96),(mark,521),(mark,525),2)
         s.blit(art["handle"],(hx,495))
         if mode==2:
             s.blit(art["blind"],(478,237))
@@ -281,6 +296,18 @@ class View:
         s.blit(plug,plug.get_rect(center=(335,404)))
         if g.won:
             D.arc(s,TEAL,(153,222,364,364),math.pi*.48,math.pi*(.48+1.97*open_amount),3)
+        if g.depth is not None and mode!=2 and not g.won:
+            # Rail and contact windows sit directly under their physical pins.
+            y=600
+            D.line(s,BORDER,(545,y),(1198,y),2)
+            for i in range(num):
+                xx=center_x(i,num)
+                span=round(.32*506/(num-1))
+                hue=TEAL if g.pins[i].held else GOLD if not mode and i==g.target else GHOST
+                D.line(s,hue,(xx-span,y),(xx+span,y),3)
+                D.line(s,hue,(xx,y-4),(xx,y+5),2)
+            pos=center_x(min(g.depth*num-.625,num-1),num)
+            D.polygon(s,CREAM,[(pos,y-3),(pos-6,y-12),(pos+6,y-12)])
         self.small("CYLINDER  %02d"%g.number,64,142,GOLD)
         self.text(("Practice","Workshop","Master")[g.tier],63,179,34,CREAM,"serif")
         self.small("PINS SET",1376,142,DIM,"right")
@@ -319,16 +346,26 @@ class View:
             D.polygon(s,GOLD if not dx else BORDER,[(x,620),(x+4,624),(x,628),(x-4,624)])
         self.text(title,720,676,36,color,"serif","center")
         self.text(detail,720,725,20,DIM,"plain","center")
-        c1=TEAL if g.sweet else RED if g.l>g.high else GOLD
-        c2=RED if g.jammed else TEAL if g.catch or g.pin.held else GOLD
-        band = (g.pin.height,g.over) if not a.mode and g.index==g.target else None
-        self.meter(64,672,"L2" if usb else "Space","TENSION",g.l,(g.low,g.high) if a.mode!=2 else None,c1,usb)
+        c1=TEAL if g.sweet else RED if g.tension>g.high else GOLD
+        c2=RED if g.jammed else TEAL if g.catch or (g.under_pin and g.pin.held) else GOLD
+        band = (g.pin.height,g.over) if not a.mode and g.under_pin and g.index==g.target else None
+        self.meter(64,672,"Left stick" if usb else "Space","TENSION",g.tension,(g.low,g.high) if a.mode!=2 else None,c1,usb)
         self.meter(1053,672,"R2" if usb else "Up","LIFT",g.r,band,c2,usb)
         D.line(s,BORDER,(64,783),(1376,783))
         if g.won:
             self.hint(65,823,usb,"cross","Enter","Next lock","cross")
         else:
-            self.hint(75,823,usb,"stick","Left / Right","Move pick")
+            if usb:
+                self.key("L2",64,823,GOLD)
+                self.text("Depth",124,823,19,CREAM)
+                if a.mode != 2 and g.depth is not None:
+                    self.text(f"{round(100*g.depth)}%",228,824,19,GOLD,"mono","right")
+                    if g.in_slot:
+                        self.text("In slot",258,823,18,TEAL,"bold")
+                    elif g.under_pin:
+                        self.text(f"Pin {g.index+1}",258,823,18,DIM)
+            else:
+                self.hint(65,823,False,"","Left / Right","Move rake")
         self.hint(377,823,usb,"triangle","V",MODES[a.mode]+" view","triangle")
         self.hint(670,823,usb,"square","R","Retry","square")
         self.small("TIME",1234,825,DIM,"right")

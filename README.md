@@ -1,30 +1,32 @@
 # Shearline
 
-A lockpicking minigame for Windows and a USB DualSense. Hold tension with **L2**, feel each pin through **R2**, and release at the brief rumble in your right hand. Push too far and the pin jams.
+A lockpicking minigame for Windows and a USB DualSense. Tilt the **left stick** to hold tension, slide the rake with **L2**, and lift each pin with **R2**. A tick in your left hand tells you when you reach a pin. A click in your right hand tells you when to release.
 
 [**Download Shearline for Windows x64**](https://github.com/AuthBits/Shearline/releases/latest/download/Shearline.exe) · [Release notes](https://github.com/AuthBits/Shearline/releases/latest)
 
-![Shearline in Guided view, with the pick under pin 3 and pin 1 already set](docs/shearline.png)
+![Shearline in Guided view, with the rake lifting pin 3 and pin 1 already set](docs/shearline.png)
 
 ## Play
 
 The standalone Windows build runs without a Python installation. Keyboard controls are available if you want to try the puzzle without a controller.
 
-1. Plug the controller in with a USB data cable. Open `Shearline.exe`. Look for the green DualSense / USB indicator.
-2. Let both triggers out, then hold L2 about halfway. Keep its meter inside the bright band.
-3. Press R2 slowly. A small rumble in your right hand signals the start of the lit band. Stop squeezing and let R2 out fully while holding L2 steady. The pin counts when you release.
-4. Flick the left stick toward the next indicated pin. Return the stick to center between steps. Repeat until the cylinder turns.
-5. Press Cross to continue. Practice has four pins. Workshop and Master generate new five- and six-pin layouts.
+1. Connect the DualSense with a USB data cable. Open `Shearline.exe` and look for the green DualSense / USB indicator.
+2. Tilt the left stick about halfway in any direction. Keep the tension meter inside the lit band.
+3. Squeeze L2 to slide the rake in from the right. Pin 1 is closest to the opening. In Guided view, the gold mark below the lock shows where to stop.
+4. Keep the stick tilted and lift slowly with R2. L2 stiffens as the tip enters the slot. When you feel the brief click in the right grip, let R2 out fully.
+5. Once the tip clears, L2 goes light again. Squeeze L2 to go deeper or ease off to pull back. Repeat until the cylinder turns, then press Cross for the next lock.
 
-Each pin needs a different squeeze. After the click, Practice allows 17% more trigger travel, Workshop allows 14% and Master allows 11%. You can hold in the band as long as you like. Reaching the far edge jams the pin, even on your first squeeze. To clear a jam, let R2 out and ease L2 down. Fully releasing L2 makes held pins fall one by one.
+**How far can you press?** Each pin clicks at a different height. After the click, Practice gives you another 17% of R2 travel before the pin jams. Workshop gives you 14% and Master gives you 11%. You can hold still in that range as long as you like.
+
+**If a pin jams**, release R2 and ease the stick toward center. Centering it completely lets the pins fall one by one.
 
 ## Controls
 
 | Action | DualSense | Keyboard |
 | --- | --- | --- |
-| Tension | L2 | Hold Space |
+| Tension | Tilt the left stick in any direction | Hold Space |
 | Lift and lower | R2 | Hold and release Up or W |
-| Move one pin | Left stick, D-pad, L1 or R1 | Left and Right or A and D |
+| Rake depth | Squeeze or release L2 | Left and Right or A and D |
 | Cycle Guided, Cutaway and Blind | Triangle | V |
 | Retry this layout | Square | R |
 | Next lock or select | Cross | Enter |
@@ -37,6 +39,8 @@ In the pause menu, move up or down to select a row. Move left or right to adjust
 
 ## Controller notes
 
+L2 has two resistance levels. It stays light while the rake slides under the pins and stays firm while the tip is inside a slot, regardless of lift height. The rake cannot slide to a different pin during a lift. Once you lower it, it follows the current L2 position again.
+
 The game can switch to keyboard controls and reconnect while running. If the device disconnects, the game pauses. If the controller is present but another program is controlling it, close any conflicting controller remapper and reconnect the pad. Keep the game window focused.
 
 Auto grip effects use the four-channel controller playback endpoint when available. The pause menu shows HD HAPTICS when it opens. If you feel resistance but no grip taps, try Rumble under Grip effects. No changes to Windows audio settings are made. The game requests both trigger effects off on pause, normal exit and after an interruption in frame updates. If another program terminates the entire process while the triggers are active, disconnect and reconnect the USB cable.
@@ -45,7 +49,7 @@ Auto grip effects use the four-channel controller playback endpoint when availab
 
 - [mechanism.py](mechanism.py) models the pin springs, binding order, tension, and oversetting. The game uses trigger travel as a proxy for pressure.
 - [dualsense.py](dualsense.py) reads USB input and sends a ten-zone resistance profile to each trigger through SDL HIDAPI.
-- [feel.py](feel.py) synthesizes the mechanical sounds and grip vibrations. The click is one 35 ms pulse in the right grip. Trigger resistance stays steady through it.
+- [feel.py](feel.py) synthesizes the mechanical sounds and grip vibrations. A 22 ms pulse in the left grip marks each pin. The 35 ms click in the right grip leaves R2 resistance steady.
 - [forge.py](forge.py) generates the brushed brass, steel, and shadows procedurally. [view.py](view.py) draws the moving parts, including the spring coils, at runtime.
 
 ## Run from source
